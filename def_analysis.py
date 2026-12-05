@@ -98,6 +98,57 @@ def peak_finder(y_values, prominence, min_width, smoothing_window=3):
     return adjusted_peaks, fwhm
 
 
+def peak_fwhm(s, i0, i1, margin=1.0):
+    """
+    Full width at half maximum, in channels, of the peak inside the ROI [i0, i1].
+
+    Everything is re-measured from the data on every call, so it keeps working while a
+    spectrum is still being collected and the tallest channel wobbles from counting noise:
+      1. re-find the highest point inside the ROI,
+      2. walk outward from it to the left and right until the counts fall to half of that peak
+         (up to 'margin' ROI widths beyond each edge),
+      3. interpolate between channels for the exact crossing points.
+
+    s should be a lightly smoothed copy of the spectrum (the caller uses a 3-channel average).
+    Returns NaN if there is no peak or no half-maximum crossing is found.
+    """
+    n = len(s)
+    i0 = max(0, int(i0))
+    i1 = min(n - 1, int(i1))
+    if n == 0 or i1 <= i0:
+        return float("nan")
+
+    # 1) highest point inside the ROI
+    ip   = i0 + int(np.nanargmax(s[i0:i1 + 1]))
+    peak = float(s[ip])
+    if not np.isfinite(peak) or peak <= 0:
+        return float("nan")
+    half = 0.5 * peak
+
+    # How far past the ROI edges we are allowed to look for the crossings
+    w  = i1 - i0
+    lo = max(0, i0 - int(margin * w))
+    hi = min(n - 1, i1 + int(margin * w))
+
+    # 2) left crossing, then interpolate between the two channels around it
+    k = ip
+    while k > lo and s[k] > half:
+        k -= 1
+    if s[k] > half:
+        return float("nan")                      # never fell to half inside the search range
+    x_left = k + (half - s[k]) / max(1e-12, s[k + 1] - s[k])
+
+    # 3) right crossing, same idea
+    k = ip
+    while k < hi and s[k] > half:
+        k += 1
+    if s[k] > half:
+        return float("nan")
+    x_right = k - (half - s[k]) / max(1e-12, s[k - 1] - s[k])
+
+    return float(abs(x_right - x_left))
+
+
 # ---------------------------------------------------------------------------
 # Gaussian correlation
 # ---------------------------------------------------------------------------

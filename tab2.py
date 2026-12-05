@@ -34,7 +34,7 @@ from qt_compat import QApplication
 
 from def_acquisition import start_recording, stop_recording
 from def_io import load_histogram, load_histogram_2, load_histogram_csv, update_calibration_in_json
-from def_analysis import gaussian_correl, peak_finder, get_isotope_options, generate_synthetic_histogram
+from def_analysis import gaussian_correl, peak_finder, peak_fwhm, get_isotope_options, generate_synthetic_histogram
 from def_utils import resource_path, sanitize_for_log
 
 from shared import logger, MONO, FOOTER, DLD_DIR, USER_DATA_DIR, BIN_OPTIONS, LIGHT_GREEN, PINK, RED, WHITE, DARK_BLUE, ICON_PATH
@@ -1882,6 +1882,10 @@ class Tab2(QWidget):
                     return float(np.polyval(coeffs, float(ch)))
                 return float(ch)
 
+            # Lightly smoothed copy (3-channel average), used only to measure peak widths.
+            # The plotted spectrum and the gross/net counts are not affected.
+            y_smooth = np.convolve(np.asarray(y, dtype=float), np.ones(3) / 3.0, mode="same")
+
             rows = []
             for pk in peak_list:
                 i0 = max(0, min(int(pk['i0']), len(y)-1))
@@ -1901,19 +1905,10 @@ class Tab2(QWidget):
                 denom = float(np.nansum(yr))
                 centroid_ch = float(np.nansum(xv * yr) / denom) if denom > 0 else float((i0 + i1) / 2)
 
-                # FWHM
+                # FWHM: re-measured on every refresh. The peak maximum is re-found inside the ROI and
+                # the left/right half-max points are searched outward from it (see peak_fwhm).
                 try:
-                    y_max = float(np.nanmax(yr)); half = 0.5 * y_max
-                    L = next((k for k in range(1, len(yr)) if yr[k-1] < half <= yr[k]), None)
-                    R = next((k for k in range(len(yr)-1, 0, -1) if yr[k] < half <= yr[k-1]), None)
-                    if L is None or R is None:
-                        fwhm_ch = float("nan")
-                    else:
-                        fracL = (half - yr[L-1]) / max(1e-12, (yr[L] - yr[L-1]))
-                        xL = (i0 + L - 1) + fracL
-                        fracR = (half - yr[R]) / max(1e-12, (yr[R-1] - yr[R]))
-                        xR = (i0 + R) - fracR
-                        fwhm_ch = float(abs(xR - xL))
+                    fwhm_ch = peak_fwhm(y_smooth, i0, i1)
                 except Exception:
                     fwhm_ch = float("nan")
 
